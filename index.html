@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hi Libi — Tablero + Voz</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --card: #131b24;
+      --accent: #00f2ff;
+      --warn: #ffb703;
+      --danger: #ff3b30;
+      --text: #eef4f8;
+      --muted: #8b9bb0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 16px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #223040;
+      padding-bottom: 10px;
+    }
+    .brand { font-weight: 800; font-size: 1.3rem; color: var(--accent); letter-spacing: 1px; }
+    .status { font-size: 0.85rem; color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      flex: 1;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid #223040;
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .label { font-size: 0.85rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+    .value { font-size: 2.8rem; font-weight: 800; margin: 6px 0; font-variant-numeric: tabular-nums; }
+    .unit { font-size: 0.95rem; color: var(--muted); }
+    .bar {
+      height: 8px;
+      background: #0b0f14;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar > div {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.25s ease, background 0.25s ease;
+    }
+    .alert-box {
+      background: var(--card);
+      border-left: 4px solid var(--accent);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 0.95rem;
+    }
+    .controls {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    button {
+      flex: 1;
+      min-width: 130px;
+      padding: 12px 14px;
+      border: none;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      background: var(--accent);
+      color: #061015;
+    }
+    button.secondary { background: #1f2d3d; color: var(--text); }
+    button.danger { background: var(--danger); color: #fff; }
+    button.voice-on { background: #22c55e; color: #051109; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">HI LIBI</div>
+    <div class="status" id="modeLabel">Modo: Simulación OBD-II</div>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <div class="label">Velocidad</div>
+      <div><span class="value" id="speed">0</span> <span class="unit">km/h</span></div>
+      <div class="bar"><div id="speedBar"></div></div>
+    </section>
+
+    <section class="card">
+      <div class="label">Revoluciones</div>
+      <div><span class="value" id="rpm">800</span> <span class="unit">RPM</span></div>
+      <div class="bar"><div id="rpmBar"></div></div>
+    </section>
+
+    <section class="card">
+      <div class="label">Temp. Motor</div>
+      <div><span class="value" id="temp">82</span> <span class="unit">°C</span></div>
+      <div class="bar"><div id="tempBar"></div></div>
+    </section>
+
+    <section class="card">
+      <div class="label">Nafta</div>
+      <div><span class="value" id="fuel">65</span> <span class="unit">%</span></div>
+      <div class="bar"><div id="fuelBar"></div></div>
+    </section>
+  </main>
+
+  <div class="alert-box" id="libiMsg">
+    <strong>Hi Libi:</strong> Todo tranquilo por acá, pá. Motor regulando.
+  </div>
+
+  <div class="controls">
+    <button class="voice-on" id="talkBtn">Hablar con Hi Libi</button>
+    <button id="toggleSim">Pausar sim</button>
+    <button class="secondary" id="accelBtn">Acelerar</button>
+    <button class="danger" id="heatBtn">Probar calor</button>
+  </div>
+
+  <script>
+    const state = { speed: 0, rpm: 800, temp: 82, fuel: 65, running: true };
+
+    const el = {
+      speed: document.getElementById("speed"),
+      rpm: document.getElementById("rpm"),
+      temp: document.getElementById("temp"),
+      fuel: document.getElementById("fuel"),
+      speedBar: document.getElementById("speedBar"),
+      rpmBar: document.getElementById("rpmBar"),
+      tempBar: document.getElementById("tempBar"),
+      fuelBar: document.getElementById("fuelBar"),
+      msg: document.getElementById("libiMsg"),
+      mode: document.getElementById("modeLabel"),
+      talkBtn: document.getElementById("talkBtn")
+    };
+
+    function speak(text) {
+      if (!("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "es-AR";
+      utter.rate = 1.05;
+      window.speechSynthesis.speak(utter);
+    }
+
+    function setLibiReply(text, shouldSpeak = true) {
+      el.msg.innerHTML = "<strong>Hi Libi:</strong> " + text;
+      if (shouldSpeak) speak(text);
+    }
+
+    function answerQuestion(rawText) {
+      const q = rawText.toLowerCase();
+      const speed = Math.round(state.speed);
+      const rpm = Math.round(state.rpm);
+      const temp = Math.round(state.temp);
+      const fuel = Math.round(state.fuel);
+
+      if (q.includes("temperatura") || q.includes("calor") || q.includes("motor")) {
+        setLibiReply(`El motor está a ${temp} grados. ${temp >= 105 ? "Ojo pá, está caliente." : "Todo normal por ahora."}`);
+      } else if (q.includes("revoluciones") || q.includes("vueltas") || q.includes("rpm")) {
+        setLibiReply(`Estamos en ${rpm} revoluciones por minuto.`);
+      } else if (q.includes("velocidad") || q.includes("rápido") || q.includes("cuánto vamos") || q.includes("cuanto vamos")) {
+        setLibiReply(`Vamos a ${speed} kilómetros por hora.`);
+      } else if (q.includes("nafta") || q.includes("combustible") || q.includes("tanque")) {
+        setLibiReply(`Tenemos ${fuel} por ciento de nafta.`);
+      } else {
+        setLibiReply(`Escuché "${rawText}". Vamos a ${speed} km/h, ${rpm} RPM y ${temp} grados.`);
+      }
+    }
+
+    function render() {
+      el.speed.textContent = Math.round(state.speed);
+      el.rpm.textContent = Math.round(state.rpm);
+      el.temp.textContent = Math.round(state.temp);
+      el.fuel.textContent = Math.round(state.fuel);
+
+      el.speedBar.style.width = Math.min(100, (state.speed / 220) * 100) + "%";
+      el.rpmBar.style.width = Math.min(100, (state.rpm / 7000) * 100) + "%";
+      el.tempBar.style.width = Math.min(100, Math.max(0, ((state.temp - 50) / 80) * 100)) + "%";
+      el.fuelBar.style.width = Math.max(0, Math.min(100, state.fuel)) + "%";
+
+      if (state.temp >= 105) {
+        el.tempBar.style.background = "var(--danger)";
+        el.msg.style.borderLeftColor = "var(--danger)";
+        el.msg.innerHTML = "<strong>Hi Libi:</strong> ¡Pá, ojo! Está levantando temperatura (" + Math.round(state.temp) + " °C).";
+      } else if (state.fuel <= 15) {
+        el.msg.style.borderLeftColor = "var(--warn)";
+        el.msg.innerHTML = "<strong>Hi Libi:</strong> Estamos en reserva, avisame si pasamos por una estación.";
+      } else {
+        el.tempBar.style.background = state.temp >= 96 ? "var(--warn)" : "var(--accent)";
+        el.msg.style.borderLeftColor = "var(--accent)";
+        el.msg.innerHTML = "<strong>Hi Libi:</strong> Todo tranquilo por acá, pá. A " + Math.round(state.speed) + " km/h.";
+      }
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+
+    if (SpeechRecognition) {
+      recognition = new SpeechRecognition();
+      recognition.lang = "es-AR";
+      recognition.interimResults = false;
+
+      recognition.onstart = () => {
+        el.talkBtn.textContent = "Escuchando...";
+      };
+      recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        answerQuestion(transcript);
+      };
+      recognition.onerror = () => {
+        setLibiReply("No te pude escuchar bien. Si la vista previa de Acode bloquea el micro, abrilo en Chrome.", false);
+      };
+      recognition.onend = () => {
+        el.talkBtn.textContent = "Hablar con Hi Libi";
+      };
+    }
+
+    el.talkBtn.onclick = () => {
+      if (!recognition) {
+        setLibiReply("Tu navegador no soporta reconocimiento de voz acá. Probá abrir este archivo en Chrome.", false);
+        return;
+      }
+      recognition.start();
+    };
+
+    setInterval(() => {
+      if (!state.running) return;
+      state.speed = Math.max(0, Math.min(180, state.speed + (Math.random() * 8 - 3.5)));
+      state.rpm = Math.max(750, Math.min(6200, 800 + state.speed * 28 + (Math.random() * 350 - 175)));
+      state.temp = Math.max(75, Math.min(118, state.temp + (state.rpm > 3500 ? 0.5 : -0.25) + (Math.random() * 0.4 - 0.2)));
+      state.fuel = Math.max(0, state.fuel - (state.speed > 10 ? 0.04 : 0.005));
+      render();
+    }, 600);
+
+    document.getElementById("toggleSim").onclick = (e) => {
+      state.running = !state.running;
+      e.target.textContent = state.running ? "Pausar sim" : "Reanudar sim";
+    };
+
+    document.getElementById("accelBtn").onclick = () => {
+      state.speed = Math.min(180, state.speed + 25);
+      state.rpm = Math.min(6500, state.rpm + 1200);
+      render();
+    };
+
+    document.getElementById("heatBtn").onclick = () => {
+      state.temp = 109;
+      render();
+      setLibiReply("¡Pá, ojo! Subió a 109 grados.");
+    };
+
+    render();
+  </script>
+</body>
+</html>
+
